@@ -284,14 +284,20 @@ class PTVDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):  # type:
                 )
                 self.last_alerts_fetch_at = datetime.now()
             except aiohttp.ClientResponseError as exc:
-                self.last_http_error = exc.status
-                if exc.status == 401:
-                    raise ConfigEntryAuthFailed("PTV API key rejected (401)") from exc
-                if exc.status == 429:
-                    self._handle_rate_limit()
-                    _LOGGER.warning("Alerts rate-limited (429), backing off %ds", self._backoff_seconds)
+                if getattr(exc, "unavailable", False):
+                    # Not published for this mode, or the key lacks the portal
+                    # product: an expected state, not a degraded feed. The client
+                    # has already logged any hint the user can act on.
+                    _LOGGER.debug("Alerts feed unavailable for %s (%s)", mode, exc.status)
                 else:
-                    _LOGGER.warning("Alerts fetch failed (%s)", exc.status)
+                    self.last_http_error = exc.status
+                    if exc.status == 401:
+                        raise ConfigEntryAuthFailed("PTV API key rejected (401)") from exc
+                    if exc.status == 429:
+                        self._handle_rate_limit()
+                        _LOGGER.warning("Alerts rate-limited (429), backing off %ds", self._backoff_seconds)
+                    else:
+                        _LOGGER.warning("Alerts fetch failed (%s)", exc.status)
             except aiohttp.ClientError as exc:
                 _LOGGER.warning("Alerts network error: %s", exc)
 
