@@ -112,6 +112,8 @@ class PTVDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):  # type:
         self.last_trip_fetch_at: datetime | None = None
         self.last_alerts_fetch_at: datetime | None = None
         self.last_http_error: int | None = None
+        # Failures with no HTTP status (DNS, refused/dropped connection).
+        self.last_network_error: str | None = None
         # Stale-schedule signal: logged once when the GTFS calendar has expired
         # so we don't spam the log on every poll while unavailable.
         self._expired_logged = False
@@ -259,6 +261,7 @@ class PTVDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):  # type:
                 trip_delays = parse_trip_updates(trip_feed)
                 self.last_trip_fetch_at = datetime.now()
                 self.last_http_error = None
+                self.last_network_error = None
             except aiohttp.ClientResponseError as exc:
                 self.last_http_error = exc.status
                 if exc.status == 401:
@@ -269,7 +272,13 @@ class PTVDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):  # type:
                 else:
                     _LOGGER.warning("Trip updates fetch failed (%s), proceeding without realtime", exc.status)
             except aiohttp.ClientError as exc:
+                self.last_network_error = str(exc) or type(exc).__name__
                 _LOGGER.warning("Trip updates network error: %s", exc)
+        else:
+            # Nothing is fetched in scheduled-only mode, so no later success
+            # would clear an error left over from before realtime was disabled.
+            self.last_http_error = None
+            self.last_network_error = None
 
         # --- Service alerts ---
         raw_alerts: list[Alert] = []
@@ -293,6 +302,7 @@ class PTVDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorData]):  # type:
                 else:
                     _LOGGER.warning("Alerts fetch failed (%s)", exc.status)
             except aiohttp.ClientError as exc:
+                self.last_network_error = str(exc) or type(exc).__name__
                 _LOGGER.warning("Alerts network error: %s", exc)
 
         # --- Scheduled departures (SQLite, executor thread) ---

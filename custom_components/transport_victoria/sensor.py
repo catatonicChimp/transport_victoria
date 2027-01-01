@@ -359,8 +359,9 @@ class PTVDiagnosticsSensor(CoordinatorEntity[PTVDataUpdateCoordinator], SensorEn
     """Reports realtime feed health for a PTV watch.
 
     State: "ok" | "degraded" | "offline"
-    - ok: last trip-updates fetch succeeded
-    - degraded: fetch succeeded but partial (e.g. alerts failed)
+    - ok: last trip-updates and alerts fetches succeeded
+    - degraded: a fetch has succeeded before, but the latest trip-updates or
+      alerts fetch failed (HTTP or network error)
     - offline: no successful realtime fetch yet or backoff active
     """
 
@@ -396,7 +397,7 @@ class PTVDiagnosticsSensor(CoordinatorEntity[PTVDataUpdateCoordinator], SensorEn
         coord = self.coordinator
         if coord.last_trip_fetch_at is None:
             return "offline"
-        if coord.last_http_error is not None:
+        if coord.last_http_error is not None or coord.last_network_error is not None:
             return "degraded"
         return "ok"
 
@@ -413,6 +414,7 @@ class PTVDiagnosticsSensor(CoordinatorEntity[PTVDataUpdateCoordinator], SensorEn
                 if coord.last_alerts_fetch_at else None
             ),
             "last_http_error": coord.last_http_error,
+            "last_network_error": coord.last_network_error,
             "rate_limit_backoff_until": (
                 coord._backoff_until.isoformat()
                 if coord._backoff_until else None
