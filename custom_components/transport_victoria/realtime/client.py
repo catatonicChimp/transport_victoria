@@ -204,7 +204,8 @@ class PTVRealtimeClient:
         health metadata (429 → cooldown, 401 → auth diagnosis, 403 on a
         scope-unavailable feed → unavailable, 404 on a known-missing feed →
         unavailable); network errors re-raise the original ``aiohttp.ClientError``
-        after recording ``last_failure``.
+        after recording ``last_failure``, and timeouts are converted to
+        ``aiohttp.ServerTimeoutError`` (a ``ClientError``) so they are handled alike.
 
         Protobuf decoding runs in a thread-pool executor, and the cache is
         committed only after a complete decode, so a cancelled fetch never leaves
@@ -223,7 +224,7 @@ class PTVRealtimeClient:
                 per-feed health metadata.  Also raised (status 0, unavailable)
                 when no API key is configured — scheduled-only mode must never
                 issue a request with an empty ``KeyID``.
-            aiohttp.ClientError: On network errors.
+            aiohttp.ClientError: On network errors, including timeouts.
         """
         # Preflight guard (defense in depth): reject an empty/absent API key
         # BEFORE any request, regardless of call-site races.
@@ -360,6 +361,13 @@ class PTVRealtimeClient:
                 content = await response.read()
         except FeedError:
             raise
+        except TimeoutError as exc:
+            # aiohttp raises a bare TimeoutError when ClientTimeout(total=...)
+            # expires, which callers' ClientError handlers would miss.
+            state.last_failure = now
+            raise aiohttp.ServerTimeoutError(
+                f"Timed out fetching {url_mode}/{feed_type}"
+            ) from exc
         except aiohttp.ClientError:
             state.last_failure = now
             raise
@@ -401,16 +409,20 @@ class PTVRealtimeClient:
 
         Raises:
             aiohttp.ClientResponseError: On 401 (invalid key) or other HTTP errors.
-            aiohttp.ClientError: On network errors.
+            aiohttp.ClientError: On network errors, including timeouts.
         """
         url = f"{REALTIME_BASE_URL}/metro/trip-updates"
-        async with self._session.get(
-            url,
-            headers={REALTIME_AUTH_HEADER: self._api_key},
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as response:
-            response.raise_for_status()
-            await response.read()
+        try:
+            async with self._session.get(
+                url,
+                headers={REALTIME_AUTH_HEADER: self._api_key},
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as response:
+                response.raise_for_status()
+                await response.read()
+        except TimeoutError as exc:
+            # As in fetch_feed: a bare TimeoutError is not a ClientError.
+            raise aiohttp.ServerTimeoutError("Timed out validating the API key") from exc
 
 
 def _decode_feed(content: bytes) -> object:
@@ -452,6 +464,18 @@ def feed_last_failure(mode: str, feed_type: str) -> datetime | None:
     """Return when ``(mode, feed_type)`` last failed, or None."""
     state = _FEED_STATE.get(_cache_key(mode, feed_type))
     return state.last_failure if state is not None else None
+
+
+def feed_failed(mode: str, feed_type: str) -> bool:
+    """Return True when the latest fetch of ``(mode, feed_type)`` failed.
+
+    A feed that is ``unavailable`` (not published, or the key lacks the portal
+    product) is an expected state rather than a failure, as on boards.
+    """
+    state = _FEED_STATE.get(_cache_key(mode, feed_type))
+    if state is None or state.unavailable or state.last_failure is None:
+        return False
+    return state.last_success is None or state.last_failure > state.last_success
 
 
 @dataclass(slots=True, frozen=True)

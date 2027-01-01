@@ -44,6 +44,7 @@ from .const import (
 )
 from .coordinator import PTVDataUpdateCoordinator
 from .models import Alert, CoordinatorData
+from .realtime.client import feed_failed
 from .source import source_is_scheduled_only
 
 _LOGGER = logging.getLogger(__name__)
@@ -222,13 +223,20 @@ class PTVDisruptionBinarySensor(
 
     @property
     def available(self) -> bool:
-        """Unavailable (never a false OFF) in scheduled-only mode.
+        """Unavailable (never a false OFF) without a working alert feed.
 
-        Defense-in-depth: the primary gate is in ``async_setup_entry`` (this
-        sensor is NOT created in scheduled-only mode); without a credential
-        there is no service-alert feed, so "no disruption" cannot be certified.
+        A failed alerts fetch doesn't fail the watch's update (its scheduled
+        departures still work), so it would otherwise read as "no disruption".
+
+        Scheduled-only mode is defense-in-depth: the primary gate is in
+        ``async_setup_entry`` (this sensor is NOT created in scheduled-only
+        mode); without a credential there is no service-alert feed, so "no
+        disruption" cannot be certified.
         """
         if _scheduled_only(self):
+            return False
+        mode = self._entry.data.get(CONF_MODE, "")
+        if feed_failed(mode, FEED_SERVICE_ALERTS):
             return False
         return super().available
 
