@@ -278,6 +278,10 @@ def _import_generic(
         values: list[Any] = []
         for csv_col, _db_col, converter in col_defs:
             raw = row.get(csv_col, "") or ""
+            if table == "stops" and _db_col == "stop_name":
+                # GTFS allows blank names for entrances; the column is NOT NULL.
+                values.append(raw)
+                continue
             values.append(converter(raw) if converter and raw.strip() else (raw or None))
         batch.append(tuple(values))
 

@@ -252,6 +252,38 @@ class TestImportBundlesToGeneration:
         assert _stops_count(previous) == previous_horizon
 
 
+def test_import_accepts_entrance_without_stop_name(tmp_path: Path):
+    """GTFS lets entrances omit stop_name; one must not abort the import."""
+    source = _make_gtfs_zip(tmp_path)
+    zip_path = tmp_path / "gtfs_blank_name.zip"
+    with zipfile.ZipFile(source) as outer:
+        inner_bytes = outer.read("2/google_transit.zip")
+    inner_buf = io.BytesIO(inner_bytes)
+    patched = io.BytesIO()
+    with zipfile.ZipFile(inner_buf) as old, zipfile.ZipFile(patched, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "stops.txt":
+                data += b"S1_EN1,,-37.74,144.96,,2,S1,,1\r\n"
+            new.writestr(name, data)
+    with zipfile.ZipFile(zip_path, "w") as outer:
+        outer.writestr("2/google_transit.zip", patched.getvalue())
+
+    db_path = tmp_path / "gtfs.db"
+    import_bundles_to_generation(db_path, zip_path, "sha", ["2"])
+
+    conn = _open_generation(db_path)
+    try:
+        stops = conn.execute(
+            "SELECT stop_id, stop_name, location_type FROM stops ORDER BY stop_id"
+        ).fetchall()
+        searchable = conn.execute("SELECT stop_name FROM stop_search").fetchall()
+    finally:
+        conn.close()
+    assert stops == [("S1", "Test Station", None), ("S1_EN1", "", 2)]
+    assert searchable == [("Test Station",)]
+
+
 def _stops_count(db_path: Path) -> int:
     conn = sqlite3.connect(str(db_path))
     try:
