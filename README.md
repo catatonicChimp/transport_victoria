@@ -97,7 +97,7 @@ Per **departure watch** (each config entry):
 | Entity | Description |
 |--------|-------------|
 | Departure sensors | One per slot (1…N, default 3). State is the departure timestamp; attributes include `minutes_until`, scheduled/actual time, delay, route, headsign, platform, direction, cancellation and trip id. |
-| Disruption binary sensor | On when an active service alert matches the watch. Attributes carry the first alert's header, description, cause, effect and active period. |
+| Disruption binary sensor | On when an active service alert matches the watch. Attributes carry the first alert's header, description, cause, effect and active period. `unavailable` when the alert feed failed. |
 | Realtime Status | Diagnostic sensor reporting `ok`, `degraded` or `offline`, with last-fetch and error details. |
 
 Per **trip-group board**:
